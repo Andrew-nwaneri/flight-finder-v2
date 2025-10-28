@@ -1,4 +1,4 @@
-const port = process.env.PORT;
+const port = process.env.PORT || 5000;
 const express = require("express");
 const cors = require("cors");
 const app = express()
@@ -53,6 +53,29 @@ async function getAccessToken() {
   return token.access_token;
 }
 
+async function getIataCode({city}){
+  const accessToken = await getAccessToken()
+  try{
+      const response = await fetch(`https://test.api.amadeus.com/v1/reference-data/locations/cities?keyword=${encodeURIComponent(city)}`,
+                                     {headers: {Authorization: `Bearer ${accessToken}`}}
+                                    );
+      if(!response.ok){
+        const errText = await response.text();
+        console.error(`${response.status}: ${errText}`);
+        throw new Error(`Amadeus API error: ${response.status}`);
+      }
+      const data = await response.json()
+
+      const result = data.data.map((loc) => ({
+      city: loc.name,
+      iata: loc.iataCode,
+    }))
+      return result;
+  }catch(err){
+    console.error("Error fetching IATA codes:", err);
+    throw new Error(`Couldn't find IATA code for city: ${city}`);
+  }
+} 
 // app.use(async function(req, res, next){
 //     try {
 //     const oauthResponse = await fetch(process.env.VITE_oauthUrl, {
@@ -70,6 +93,7 @@ async function getAccessToken() {
 // })
 
 app.post('/api/flight-search', async(req, res) => {
+
   const {
           origin,
           destination,
@@ -84,12 +108,35 @@ app.post('/api/flight-search', async(req, res) => {
           maxPrice,
           max
         } = req.body;
+  var iataOrigin;
+  var iataDestination;
+  if (origin.length > 3){
+    console.log('Fetching ORIGIN IATA');
+    iataOrigin = await getIataCode({city: origin});
+    if (iataOrigin.length < 1){
+      iataOrigin = [{iata: origin}];
+    }
+    console.log('origin city:', iataOrigin)
+  }else{
+    iataOrigin = [{iata: origin}];
+  }
+  if (destination.length > 3){
+    console.log('Fetching DESTINATION IATA');
+    iataDestination = await getIataCode({city: destination});
+    if (iataDestination.length < 1){
+      iataDestination = [{iata: destination}];
+    }
+    console.log('Destination city:', iataDestination)
+
+  }else{
+    iataDestination = [{iata: destination}];
+  }
 
   try{const params = new URLSearchParams();
     const accesToken = await getAccessToken()
 
-    if (origin) params.append("originLocationCode", origin);
-    if (destination) params.append("destinationLocationCode", destination);
+    if (iataOrigin[0].iata) params.append("originLocationCode", iataOrigin[0].iata);
+    if (iataDestination[0].iata) params.append("destinationLocationCode", iataDestination[0].iata);
     if (departureDate) params.append("departureDate", departureDate);
     if (returnDate) params.append("returnDate", returnDate);
     if (adults) params.append("adults", adults);
